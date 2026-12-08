@@ -1,0 +1,57 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-ios-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Build iOS Release
+        run: |
+          set -euo pipefail
+          xcodebuild -project Moonlight.xcodeproj -scheme Moonlight \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/moonlight-build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Package unsigned development artifact
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/moonlight-build/Build/Products/Release-iphoneos/Moonlight.app"
+          test -f "$APP/Info.plist"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$APP" "$RUNNER_TEMP/package/Payload/Moonlight.app"
+          cd "$RUNNER_TEMP/package"
+          ditto -c -k --keepParent Payload Moonlight-unsigned.ipa
+          unzip -t Moonlight-unsigned.ipa
+          shasum -a 256 Moonlight-unsigned.ipa > Moonlight-unsigned.ipa.sha256
+          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moonlight-iOS-unsigned
+          path: |
+            ${{ runner.temp }}/package/Moonlight-unsigned.ipa
+            ${{ runner.temp }}/package/Moonlight-unsigned.ipa.sha256
+            ${{ runner.temp }}/package/source-commit.txt
+          if-no-files-found: error
+          retention-days: 7
